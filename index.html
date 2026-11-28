@@ -265,6 +265,7 @@ footer b{color:var(--ink)}
 /* ===== sign-in per tab: a new tab, or Chrome closed and opened again, asks for the access code ===== */
 const WEB=/^https?:$/.test(location.protocol);
 let AUTH_OK=true;
+try{if(/agent-on/.test(location.hash))localStorage.setItem("somo_agent","1");if(/agent-off/.test(location.hash))localStorage.removeItem("somo_agent");}catch(e){}
 if(WEB){
   const q=new URLSearchParams(location.search);
   if(q.has("in")){try{sessionStorage.setItem("somo_tab","1");}catch(e){}history.replaceState(null,"",location.pathname);}
@@ -283,7 +284,7 @@ const KEY="somo_system_v2", OLDKEY="somo_system_v1", HKEY="somo_history_v1";
 
 /* ===== event names (Module2.Start_Processing) ===== */
 const LIST_COND=["1st Line","All Fast","Gangway Down","Loading Master On Board","Start Safety Meeting","Complet Safety Meetin","Start Inspection","Complete Inspection","Loading ARM connection","Commence Loading","Completed Loading","Commenced Sampling","Complete Sampling","Commence Inspection","Complete Inspection","Commence Cargo Calculations","Completed Cargo Calculations","Loading ARM Disconnected","Vessel Sailing"];
-const LIST_LPG=["1st Line","All Fast","Gangway Down","Loading Master On Board","Start Safety Meeting","Complet Safety Meetin","Start Inspection","Complete Inspection","Loading Arm Connection","Commence Loading","Completed Loading","Commenced Sampling","Complete Sampling","Commence Inspection","Complete Inspection","Commence Cargo Calculations","Completed Cargo Calculations","Loading Arm Disconnected","Vessel Sailing"];
+const LIST_LPG=["1st Line","All Fast","Gangway Down","Loading Master On Board","Start Safety Meeting","Complet Safety Meetin","Start Inspection","Complete Inspection","Loading Arm Connection","Commence Loading","Completed Loading","Commenced Sampling","Complete Sampling","Commence Sounding","Complete Sounding","Commence Cargo Calculations","Completed Cargo Calculations","Loading Arm Disconnected","Vessel Sailing"];
 const BASE_N=19, MAX_EXTRA=10, MAX_DELAYS=8;
 const GROUP_OF_BASE=b=>b<=9?"A":b<=17?"B":null;   /* A: 1st Line..Commence Loading, B: Completed Loading..Arm Disconnected */
 const ANCHOR={A:0,B:10};
@@ -941,11 +942,33 @@ function idb(){return new Promise((res,rej)=>{const r=indexedDB.open("somo_fs",1
 async function idbGet(k){try{const db=await idb();return await new Promise(res=>{const q=db.transaction("h").objectStore("h").get(k);q.onsuccess=()=>res(q.result);q.onerror=()=>res(null);});}catch(e){return null;}}
 async function idbSet(k,v){try{const db=await idb();await new Promise(res=>{const t=db.transaction("h","readwrite");t.objectStore("h").put(v,k);t.oncomplete=res;t.onerror=res;});}catch(e){}}
 let DIR=null;
+/* ---- SOMO Agent (optional, Windows PC): a small helper on this computer that writes straight to Desktop\SOMO_PDF_Reports, like the Excel macro.
+   The page only talks to it on a browser that the installer marked (#agent-on), so other computers never see any extra prompt. ---- */
+const AGENT_URL="http://127.0.0.1:47613";
+(function(){try{if(/agent-on/.test(location.hash)){localStorage.setItem("somo_agent","1");history.replaceState(null,"",location.pathname+location.search);}
+  if(/agent-off/.test(location.hash)){localStorage.removeItem("somo_agent");history.replaceState(null,"",location.pathname+location.search);}}catch(e){}})();
+const AGENT_ON=(()=>{try{return localStorage.getItem("somo_agent")==="1"&&!/Android|iPhone|iPad|iPod/i.test(navigator.userAgent);}catch(e){return false;}})();
+let AGENT=false;
+function tfetch(url,opt,ms){const c=new AbortController();const t=setTimeout(()=>c.abort(),ms);return fetch(url,{...opt,signal:c.signal,cache:"no-store"}).finally(()=>clearTimeout(t));}
+async function agentPing(ms){if(!AGENT_ON){AGENT=false;return false;}
+  try{const r=await tfetch(AGENT_URL+"/ping",{method:"GET",targetAddressSpace:"loopback"},ms||1500);const j=await r.json();AGENT=!!(r.ok&&j&&j.ok);}catch(e){AGENT=false;}
+  return AGENT;}
+async function agentSave(files){
+  for(let i=0;i<files.length;i++){
+    const r=await tfetch(AGENT_URL+"/file?n="+encodeURIComponent(files[i].file)+(i===0?"&reset=1":""),
+      {method:"POST",headers:{"Content-Type":"application/pdf"},body:files[i].blob,targetAddressSpace:"loopback"},30000);
+    if(r.status===423)throw Object.assign(new Error("open"),{open:true});
+    if(!r.ok)throw new Error("agent "+r.status);}
+  return true;}
+if(AGENT_ON&&AUTH_OK)agentPing(120000);   /* first visit: the browser may ask once to allow this site to reach apps on this device */
 async function showDest(){
+  if(AGENT_ON&&!AGENT)await agentPing(1500);
+  if(AGENT){$("destRow").hidden=false;$("destName").textContent="Desktop";$("destHelp").innerHTML="Saved straight in <b>SOMO_PDF_Reports</b> – old sheets are replaced";$("destChange").hidden=true;return;}
+  $("destChange").hidden=false;
   $("destRow").hidden=!CAN_FOLDER;if(!CAN_FOLDER)return;
   if(!DIR)DIR=await idbGet("dir");
   $("destName").textContent=DIR?DIR.name:"Desktop (first time)";
-  $("destHelp").innerHTML=DIR?"Saved in <b>SOMO_PDF_Reports</b> – old sheets are replaced":"First time only: on the Desktop make a new folder named <b>SOMO_PDF_Reports</b>, open it, then press <b>Select Folder</b>.";
+  $("destHelp").innerHTML=DIR?"Saved in <b>SOMO_PDF_Reports</b> – old sheets are replaced":"First time only: on the Desktop make a new folder named <b>SOMO_PDF_Reports</b>, open it, then press <b>Select Folder</b>";
 }
 async function pickDir(){DIR=await window.showDirectoryPicker({id:"somo-pdf",mode:"readwrite",startIn:"desktop"});await idbSet("dir",DIR);$("destName").textContent=DIR.name;return DIR;}
 $("destChange").addEventListener("click",async()=>{try{await pickDir();}catch(e){}});
@@ -985,14 +1008,20 @@ function shareSheet(files){            /* iPhone/iPad: one tap opens the Share s
 }
 async function savePDFs(names){
   const btn=$("pdfBtn");btn.disabled=true;const old=btn.textContent;remember();
-  let dir=null;
+  let dir=null,viaAgent=AGENT;
   try{
-    if(CAN_FOLDER){try{dir=await folderReady();}catch(e){if(e&&e.name==="AbortError"){btn.disabled=false;return;}dir=null;}}
+    if(!viaAgent&&CAN_FOLDER){try{dir=await folderReady();}catch(e){if(e&&e.name==="AbortError"){btn.disabled=false;return;}dir=null;}}
     const M=model(),files=[];
     for(let i=0;i<names.length;i++){btn.textContent=`Preparing ${i+1}/${names.length}`;
       if(names[i]==="__label")files.push({file:"Label.pdf",blob:new Blob([b64bytes(LABEL_PDF)],{type:"application/pdf"})});
       else files.push(await makePDF(names[i],M));}
-    if(dir){let where=null;
+    if(viaAgent){let ok=false;btn.textContent="Saving…";
+      let locked=false;
+      try{ok=await agentSave(files);}catch(e){ok=false;locked=!!(e&&e.open);}
+      if(locked)toast("A PDF in SOMO_PDF_Reports is open – close it, then press Save again",4500);
+      else if(ok)toast(`${files.length} PDF file${files.length>1?"s":""} saved on Desktop › SOMO_PDF_Reports`,3200);
+      else{AGENT=false;await downloadAll(files,btn);toast("Desktop helper not answering – files saved to Downloads",4000);}}
+    else if(dir){let where=null;
       try{where=await writeFolder(dir,files);}catch(e){DIR=null;await idbSet("dir",null);}
       if(where)toast(`${files.length} PDF file${files.length>1?"s":""} saved in ${where}`,3200);
       else{await downloadAll(files,btn);toast("Folder not found – files saved to Downloads. Choose a new folder next time.",4000);}}
@@ -1010,8 +1039,8 @@ const SYNC=(()=>{
   let cfg={code:"",last:0};
   let keys=null,timer=0,busy=false,again=false,state="off",msg="";
   const saveCfg=()=>Store.set("sync",cfg);
-  const norm=c=>String(c||"").toUpperCase().replace(/[^A-Z2-7]/g,"");
-  const fmt=c=>norm(c).replace(/(.{4})(?=.)/g,"$1-");
+  const norm=c=>normDigits(String(c||"")).toUpperCase().replace(/[^A-Z0-9]/g,"");
+  const fmt=c=>norm(c).replace(/(.{4})(?=.)/g,"$1-");   /* 4-digit codes show as they are */
   const hex=b=>[...new Uint8Array(b)].map(x=>x.toString(16).padStart(2,"0")).join("");
   async function derive(){if(keys&&keys.code===cfg.code)return keys;const e=new TextEncoder();
     const id=hex(await crypto.subtle.digest("SHA-256",e.encode("somo-id:"+cfg.code)));
@@ -1057,11 +1086,18 @@ const SYNC=(()=>{
     if(!web){tag.textContent="WEB APP";b.innerHTML=`<div class="snote">Cloud Sync works in the installed web app (the online link). This offline file keeps your data on this device only.</div>`;return;}
     if(!cfg.code){tag.textContent="OFF";
       b.innerHTML=`        <div class="sbtns"><button class="pri" id="sNew">Create sync code</button><button id="sJoin">I have a code</button></div>`;
-      $("sNew").onclick=()=>{const a=crypto.getRandomValues(new Uint8Array(15)),A="ABCDEFGHIJKLMNOPQRSTUVWXYZ234567";let c="",bits=0,val=0;
-        a.forEach(x=>{val=(val<<8)|x;bits+=8;while(bits>=5){c+=A[(val>>(bits-5))&31];bits-=5;}});
-        cfg.code=c.slice(0,24);keys=null;saveCfg();ST._mt=ST._mt||Date.now();buzz();run();showCode=true;render();};
+      $("sNew").onclick=async()=>{const btn=$("sNew");btn.disabled=true;buzz();
+        let code=null;
+        for(let t=0;t<15&&!code;t++){   /* 4-digit code, skipping codes already in use */
+          const c=String(crypto.getRandomValues(new Uint32Array(1))[0]%10000).padStart(4,"0");
+          cfg.code=c;keys=null;
+          try{const K=await derive(),r=await fetch("api/sync?id="+K.id,{cache:"no-store",redirect:"manual",credentials:"same-origin"});
+            if(r.ok){const v=await r.json();if(!v)code=c;}else if(r.status!==0&&r.type!=="opaqueredirect")code=c;else break;}
+          catch(e){code=c;}}
+        if(!code){cfg.code="";keys=null;btn.disabled=false;toast("No connection – try again online",3000);return;}
+        cfg.code=code;keys=null;saveCfg();ST._mt=ST._mt||Date.now();run();showCode=true;render();};
       $("sJoin").onclick=()=>{const v=prompt("Enter the sync code from your other device:");const c=norm(v);
-        if(!c)return;if(c.length!==24){toast("The code must have 24 letters/digits",3000);return;}
+        if(!c)return;if(!/^\d{4}$/.test(c)&&c.length!==24){toast("Enter the 4-digit sync code",3000);return;}
         cfg.code=c;keys=null;saveCfg();ST._mt=0;buzz();run();render();};
       return;}
     tag.textContent="ON";
