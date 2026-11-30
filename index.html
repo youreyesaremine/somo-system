@@ -363,7 +363,7 @@ function parseTime(txt){
   let s=normDigits(txt).trim(); if(!s) return {empty:true};
   let h,mi,m=s.match(/^(\d{1,2})[:.٫](\d{2})$/);
   if(m){h=+m[1];mi=+m[2];}
-  else if(/^\d{1,4}$/.test(s)){const n=+s;if(n<100){h=n;mi=0;}else{h=Math.floor(n/100);mi=n%100;}}
+  else if(/^\d{1,4}$/.test(s)){const n=+s;if(s.length<=2){h=n;mi=0;}else{h=Math.floor(n/100);mi=n%100;}}   /* 0015 -> 00:15 (3-4 digits are always hhmm) */
   else return {bad:true};
   if(h>23||mi>59) return {bad:true};
   return {v:(h*60+mi)/1440};
@@ -459,7 +459,11 @@ function evName(ev){if(ev.name!==null&&ev.name!==undefined)return ev.name;if(!ST
 function evNameUI(ev){if(ev.name!==null&&ev.name!==undefined)return ev.name;return baseList()[ev.base];}
 function anchorOf(g){return g?ST.events.find(e=>e.base===ANCHOR[g]):null;}
 function isAnchor(ev){return ev.base===0||ev.base===10;}
-function evDate(ev){const p=parseDate(ev.d);if(p.v!==undefined)return p.v;if(ev.g&&!isAnchor(ev)){const a=anchorOf(ev.g);if(a){const q=parseDate(a.d);if(q.v!==undefined)return q.v;}}return "";}
+/* both date groups (under 1st Line, under Completed Loading): once a date is typed in one event,
+   the events BELOW it in the same group have no automatic date (typed by hand); the events above stay Auto */
+function bManual(ev){if(!ev.g||isAnchor(ev))return false;const i=ST.events.indexOf(ev);
+  for(let j=0;j<i;j++){const e=ST.events[j];if(e.g===ev.g&&!isAnchor(e)&&String(e.d||"").trim()!=="")return true;}return false;}
+function evDate(ev){const p=parseDate(ev.d);if(p.v!==undefined)return p.v;if(ev.g&&!isAnchor(ev)&&!bManual(ev)){const a=anchorOf(ev.g);if(a){const q=parseDate(a.d);if(q.v!==undefined)return q.v;}}return "";}
 function evTime(ev){const p=parseTime(ev.t);return p.v!==undefined?p.v:"";}
 function dtText(d,t){const pd=parseDate(d),pt=parseTime(t);
   const ds=pd.v!==undefined?fmtNum(pd.v,NF_DATE):String(d||"").trim(),ts=pt.v!==undefined?fmtNum(pt.v,NF_TIME):String(t||"").trim();
@@ -812,7 +816,8 @@ function markEvents(){
     di.classList.toggle("bad",!!pd.bad);ti.classList.toggle("bad",!!pt.bad);
     d.querySelector(".hint").textContent=pd.bad?"Invalid date":pt.bad?"Invalid time":"";
     if(isAnchor(ev))di.placeholder="dd-mm-yyyy";
-    else if(ev.g){const a=evDate(Object.assign({},ev,{d:""}));di.placeholder=a!==""?fmtNum(a,NF_DATE):"Auto";}
+    else if(ev.g&&bManual(ev))di.placeholder="dd-mm-yyyy";
+    else if(ev.g){const a=parseDate((anchorOf(ev.g)||{}).d).v;di.placeholder=a!==""?fmtNum(a,NF_DATE):"Auto";}
     else di.placeholder="dd-mm-yyyy";
     const nm=d.querySelector(".nm");if(nm&&ev.base!==null&&ev.name===null)nm.textContent=evNameUI(ev);});
 }
@@ -868,7 +873,7 @@ function markRobs(){const d0=robDate(0);
 function navList(){
   const a=[...document.querySelectorAll("#cS input,#cS select,#robs input")];
   ST.events.forEach(ev=>{const d=document.querySelector(`.ev[data-id="${ev.id}"]`);if(!d)return;
-    if(isAnchor(ev))a.push(d.querySelector("[data-k=d]"));a.push(d.querySelector("[data-k=t]"));});
+    if(isAnchor(ev)||(ev.g&&(String(ev.d||"").trim()!==""||bManual(ev))))a.push(d.querySelector("[data-k=d]"));a.push(d.querySelector("[data-k=t]"));});   /* typed-date events: Enter goes date -> time */
   document.querySelectorAll("#delays input").forEach(x=>a.push(x));
   return a.filter(x=>x&&x.offsetParent!==null);
 }
@@ -1350,6 +1355,9 @@ document.addEventListener("keydown",e=>{
   const mod=e.ctrlKey||e.metaKey,k=(e.key||"").toLowerCase();
   if(mod&&!e.altKey&&k==="p"){e.preventDefault();if($("saveDlg").hidden)$("printBtn").click();return;}
   if(mod&&!e.altKey&&k==="s"){e.preventDefault();if($("saveDlg").hidden)$("pdfBtn").click();else if(!$("dlgOk").disabled)$("dlgOk").click();return;}
+  if(mod&&!e.altKey&&!e.shiftKey&&(k==="d"||e.code==="KeyD")){const t=e.target;
+    if(t&&t.dataset&&/^(d|t|fd|ft|td|tt)$/.test(t.dataset.k||"")&&t.closest("#events,#delays")){e.preventDefault();copyAbove(t);}
+    return;}
   if(e.altKey&&!mod&&/^[1-9]$/.test(e.key)){const L=printList(),nm=L[+e.key-1];if(nm){e.preventDefault();ST.tab=nm;ZOOM=1;save();buildTabs();renderPreview();$("pv").scrollTop=0;applyHot(false);}return;}
   if(IS_MOBILE||!mod||e.altKey)return;
   if(!$("saveDlg").hidden)return;
@@ -1357,6 +1365,17 @@ document.addEventListener("keydown",e=>{
   else if(k==="y"||(k==="z"&&e.shiftKey)){e.preventDefault();histRedo();}
 },true);
 
+/* ===== Ctrl+D: copy the date / time from the field above (like Excel) ===== */
+function copyAbove(t){
+  const k=t.dataset.k;let v="";
+  const evEl=t.closest(".ev");
+  if(evEl){const i=ST.events.findIndex(e=>e.id===evEl.dataset.id);const pr=ST.events[i-1];
+    if(pr){if(k==="d"){const d=evDate(pr);v=d!==""?fmtNum(d,NF_DATE):"";}else{const x=evTime(pr);v=x!==""?fmtNum(x,NF_TIME):"";}}}
+  else{const dl=t.closest(".dl"),i=[...document.querySelectorAll("#delays .dl")].indexOf(dl),pr=ST.delays[i-1];
+    if(pr){const raw=pr[k]||"";if(k.endsWith("d")){const p=parseDate(raw);v=p.v!==undefined?fmtNum(p.v,NF_DATE):"";}else{const p=parseTime(raw);v=p.v!==undefined?fmtNum(p.v,NF_TIME):"";}}}
+  if(!v){toast("Nothing to copy",1200);return;}
+  t.value=v;t.dispatchEvent(new Event("input",{bubbles:true}));try{t.select();}catch(e){}
+}
 /* ===== (19) reminder when leaving with sheets not printed / saved ===== */
 let OUT_SNAP=null,LEAVING=false;
 function hasData(){const t=v=>String(v||"").trim()!=="";
