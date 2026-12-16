@@ -58,7 +58,6 @@ const redirect = (to, cookie) => new Response(null, { status: 302, headers: { Lo
 export async function onRequest(ctx) {
   const { request, env, next } = ctx;
   const url = new URL(request.url);
-  if (url.pathname === "/login/open") return next();          /* browser chooser for the BGC file reader: two links, no data */
   const pin = String(env.SITE_PIN || "").trim();
   if (!pin) return html(page("Access code is not set up yet (SITE_PIN)."), 503);
 
