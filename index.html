@@ -310,7 +310,10 @@ body.pvfull .side{position:static}
 const WEB=/^https?:$/.test(location.protocol);
 let AUTH_OK=true;
 try{if(/agent-on/.test(location.hash))localStorage.setItem("somo_agent","1");if(/agent-off/.test(location.hash))localStorage.removeItem("somo_agent");}catch(e){}
+/* data sent from the BGC file reader: kept in this tab until sign-in is done */
+function bgcTake(){try{const m=location.hash.match(/^#bgc=([\w-]{8,12000})$/);if(m){sessionStorage.setItem("somo_bgc",m[1]);history.replaceState(null,"",location.pathname+location.search);}}catch(e){}}
 if(WEB){
+  bgcTake();
   const q=new URLSearchParams(location.search);
   if(q.has("in")){try{sessionStorage.setItem("somo_tab","1");}catch(e){}history.replaceState(null,"",location.pathname);}
   let ok=false;try{ok=sessionStorage.getItem("somo_tab")==="1";}catch(e){}
@@ -1387,9 +1390,66 @@ window.addEventListener("beforeunload",e=>{
 $("printBtn").addEventListener("click",()=>{OUT_SNAP=syncPart(ST);});
 $("dlgOk").addEventListener("click",()=>{OUT_SNAP=syncPart(ST);});
 
-function boot(){load();loadHist();SYNC.load();lastSnap=syncPart(ST);init();OUT_SNAP=syncPart(ST);histCommit();SYNC.render();SYNC.run();}
+function boot(){load();loadHist();SYNC.load();lastSnap=syncPart(ST);init();OUT_SNAP=syncPart(ST);histCommit();SYNC.render();return SYNC.run();}
 
-if(AUTH_OK)boot();
+/* ===== shipment sent from the BGC file reader (link .../#bgc=...): fills the same fields as typing by hand, Undo brings everything back ===== */
+const BGC=(()=>{
+  const s=v=>String(v==null?"":v).trim(),u=v=>s(v).toUpperCase(),str=v=>s(v).slice(0,300);
+  const D=v=>{const p=parseDate(v);return p.v!==undefined?fmtNum(p.v,NF_DATE):str(v);},T=v=>{const p=parseTime(v);return p.v!==undefined?fmtNum(p.v,NF_TIME):str(v);};
+  function read(){
+    let c="";try{c=sessionStorage.getItem("somo_bgc")||"";sessionStorage.removeItem("somo_bgc");}catch(e){}
+    if(!c)return null;
+    try{const o=JSON.parse(new TextDecoder().decode(b64bytes(c.replace(/-/g,"+").replace(/_/g,"/"))));
+      const d={bills:str(o.bill),vessel:str(o.vessel),product:LISTS.product.includes(o.product)?o.product:"",dests:str(o.dest),ships:str(o.ship),jetty:str(o.jetty),ev:{},dl:[],skip:(Array.isArray(o.skip)?o.skip:[]).map(str).slice(0,20)};
+      for(let b=0;b<BASE_N;b++){const x=(o.ev||{})[b];if(Array.isArray(x)&&s(x[1]))d.ev[b]=[D(x[0]),T(x[1])];}
+      const dl=Array.isArray(o.dl)?o.dl.filter(Array.isArray):[];
+      d.dl=dl.slice(0,MAX_DELAYS).map(x=>({fd:D(x[0]),ft:T(x[1]),td:D(x[2]),tt:T(x[3]),r:str(x[4])}));
+      if(dl.length>MAX_DELAYS)d.skip.push((dl.length-MAX_DELAYS)+" more delays");
+      return d.vessel||d.bills?d:null;
+    }catch(e){return null;}
+  }
+  const hasDl=l=>(l||[]).some(x=>s(x.fd)||s(x.ft)||s(x.td)||s(x.tt)||s(x.r));
+  const dlKey=l=>JSON.stringify((l||[]).map(x=>[D(x.fd),T(x.ft),D(x.td),T(x.tt),u(x.r)]).filter(x=>x.some(Boolean)));
+  function fill(){
+    const d=read();if(!d)return false;
+    const same=u(ST.vessel)===u(d.vessel)&&u(ST.bills[0])===u(d.bills);
+    if(hasData()&&!same&&!confirm(`Open shipment: ${s(ST.vessel)||"(no name)"} ${s(ST.bills[0])}\n\nReplace it with ${d.vessel} ${d.bills}?\n(Undo brings it back)`)){toast("Nothing changed");return true;}
+    histCommit();
+    const n=same?JSON.parse(JSON.stringify(ST)):blankState(),old=b=>{const e=ST.events.find(x=>x.base===b);return e?[fmtNum(evDate(e),NF_DATE)||s(e.d),T(e.t)]:["",""];};
+    /* same shipment sent again: empty fields are filled; a value typed here is replaced only after asking */
+    let keep=false;
+    if(same){const diff=[];
+      [["Product","product"],["Jetty","jetty"]].forEach(([l,k])=>{if(d[k]&&s(ST[k])&&s(ST[k])!==d[k])diff.push(`${l}: ${s(ST[k])} → ${d[k]}`);});
+      [["Destination","dests"],["Shipment No","ships"]].forEach(([l,k])=>{if(d[k]&&s(ST[k][0])&&s(ST[k][0])!==d[k])diff.push(`${l}: ${s(ST[k][0])} → ${d[k]}`);});
+      for(const b in d.ev){const o=old(+b),x=d.ev[b];if(o[1]&&(o[1]!==x[1]||(o[0]&&o[0]!==x[0])))diff.push(`${evNameUI(ST.events.find(e=>e.base===+b))}: ${o[1]} ${o[0]} → ${x[1]} ${x[0]}`);}
+      if(d.dl.length&&hasDl(ST.delays)&&dlKey(ST.delays)!==dlKey(d.dl))diff.push("Delays");
+      if(diff.length)keep=!confirm(`These values differ from the BGC files:\n\n${diff.slice(0,12).join("\n")}${diff.length>12?"\n…":""}\n\nOK = use the BGC values\nCancel = keep mine, fill only the empty fields`);
+    }
+    const put=(o,k,v)=>{if(v&&!(keep&&s(o[k])))o[k]=v;};
+    put(n,"vessel",d.vessel);put(n,"product",d.product);put(n.bills,0,d.bills);put(n.dests,0,d.dests);put(n.ships,0,d.ships);
+    if(d.jetty&&!(keep&&s(n.jetty))){n.jetty=d.jetty;n.man.jetty=!LISTS.jetty.includes(d.jetty);}
+    /* full date of every event first, then written the way the form works: Auto while it equals the date source */
+    const want=n.events.map(e=>{const x=e.base===null?null:d.ev[e.base],o=e.base===null?null:old(e.base);
+      if(x&&!(keep&&s(e.t)))return x;return same&&o&&(s(e.t)||s(e.d))?[o[0],s(e.t)]:null;});
+    n.events.forEach((e,i)=>{if(e.base===null||!want[i])return;e.t=want[i][1];if(!e.g||isAnchor(e))e.d=want[i][0];});
+    ["A","B"].forEach(g=>{const a=n.events.find(e=>e.base===ANCHOR[g]);let typed=false;
+      n.events.forEach((e,i)=>{if(!a||e.g!==g||e===a)return;
+        if(e.base===null||!want[i]){if(s(e.d))typed=true;return;}
+        typed=typed||(!!want[i][0]&&want[i][0]!==D(a.d));e.d=typed?want[i][0]:"";});});
+    if(d.dl.length&&!(keep&&hasDl(n.delays))){n.delays=d.dl;while(n.delays.length<2)n.delays.push({fd:"",ft:"",td:"",tt:"",r:""});}
+    histApply(JSON.stringify(n),"");histCommit();
+    toast(`${d.vessel} ${d.bills} filled from BGC – check before printing${d.skip.length?". Not copied: "+d.skip.join(", "):""}`,d.skip.length?9000:5000);
+    return true;
+  }
+  return {start(ready){          /* the first cloud sync ends first, so a newer shipment from another device is never overwritten unseen */
+    let waiting=false;const go=()=>{let has=false;try{has=!!sessionStorage.getItem("somo_bgc");}catch(e){}
+      if(!has||waiting)return;waiting=true;
+      Promise.race([Promise.resolve(ready).catch(()=>{}),new Promise(r=>setTimeout(r,8000))]).then(()=>setTimeout(()=>{waiting=false;try{fill();}catch(e){toast("BGC data could not be added",4000);}},150));};
+    go();window.addEventListener("hashchange",()=>{bgcTake();go();});
+  }};
+})();
+
+if(AUTH_OK){const ready=boot();BGC.start(ready);}
 if(document.fonts&&document.fonts.ready)document.fonts.ready.then(()=>renderPreview());
 </script>
 </body>

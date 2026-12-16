@@ -37,7 +37,8 @@ ${ts && !wait ? '<script src="https://challenges.cloudflare.com/turnstile/v0/api
 <input name="pin" type="password" inputmode="numeric" pattern="[0-9]*" maxlength="8" autofocus required ${wait ? "disabled" : ""}>
 ${ts && !wait ? `<div class="ts"><div class="cf-turnstile" data-sitekey="${esc(ts)}" data-theme="auto" data-size="flexible" data-language="en" data-callback="tsOk" data-expired-callback="tsNo" data-error-callback="tsNo"></div></div>` : ""}
 <button id="go" ${wait || ts ? "disabled" : ""}>Sign in</button><div class="e">${esc(msg || "")}</div></form><script>function tsOk(){document.getElementById("go").disabled=false;}function tsNo(){document.getElementById("go").disabled=true;}
-try{if(/agent-on/.test(location.hash))localStorage.setItem("somo_agent","1");if(/agent-off/.test(location.hash))localStorage.removeItem("somo_agent");}catch(e){}</script></body></html>`;
+try{if(/agent-on/.test(location.hash))localStorage.setItem("somo_agent","1");if(/agent-off/.test(location.hash))localStorage.removeItem("somo_agent");}catch(e){}
+try{const m=location.hash.match(/^#bgc=([\\w-]{8,12000})\$/);if(m){sessionStorage.setItem("somo_bgc",m[1]);history.replaceState(null,"",location.pathname+location.search);}}catch(e){}</script></body></html>`;
 }
 /* Turnstile: ask Cloudflare whether the browser passed the human check */
 async function humanOk(token, secret, ip, host) {
