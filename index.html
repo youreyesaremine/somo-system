@@ -1400,7 +1400,7 @@ const BGC=(()=>{
     let c="";try{c=sessionStorage.getItem("somo_bgc")||"";sessionStorage.removeItem("somo_bgc");}catch(e){}
     if(!c)return null;
     try{const o=JSON.parse(new TextDecoder().decode(b64bytes(c.replace(/-/g,"+").replace(/_/g,"/"))));
-      const d={bills:str(o.bill),vessel:str(o.vessel),product:LISTS.product.includes(o.product)?o.product:"",dests:str(o.dest),ships:str(o.ship),jetty:str(o.jetty),insp:str(o.insp),agent:str(o.agent),ev:{},dl:[],skip:(Array.isArray(o.skip)?o.skip:[]).map(str).slice(0,20)};
+      const d={bills:str(o.bill),vessel:str(o.vessel),product:LISTS.product.includes(o.product)?o.product:"",dests:str(o.dest),ships:str(o.ship),jetty:str(o.jetty),insp:str(o.insp),agent:str(o.agent),sdate:s(o.date)?D(o.date):"",parcels:/^([1-9]|1\d|20)$/.test(s(o.parcels))?s(o.parcels):"",more:(Array.isArray(o.more)?o.more:[]).filter(Array.isArray).slice(0,19).map(x=>({bills:str(x[0]),dests:str(x[1]),ships:str(x[2])})),ev:{},dl:[],skip:(Array.isArray(o.skip)?o.skip:[]).map(str).slice(0,20)};
       for(let b=0;b<BASE_N;b++){const x=(o.ev||{})[b];if(Array.isArray(x)&&s(x[1]))d.ev[b]=[D(x[0]),T(x[1])];}
       const dl=Array.isArray(o.dl)?o.dl.filter(Array.isArray):[];
       d.dl=dl.slice(0,MAX_DELAYS).map(x=>({fd:D(x[0]),ft:T(x[1]),td:D(x[2]),tt:T(x[3]),r:str(x[4])}));
@@ -1419,14 +1419,17 @@ const BGC=(()=>{
     /* same shipment sent again: empty fields are filled; a value typed here is replaced only after asking */
     let keep=false;
     if(same){const diff=[];
-      [["Product","product"],["Jetty","jetty"],["Inspector","insp"],["Agent","agent"]].forEach(([l,k])=>{if(d[k]&&s(ST[k])&&s(ST[k])!==d[k])diff.push(`${l}: ${s(ST[k])} → ${d[k]}`);});
+      [["Product","product"],["Jetty","jetty"],["Inspector","insp"],["Agent","agent"],["Date","sdate"],["Parcels","parcels"]].forEach(([l,k])=>{const v=k==="sdate"?D(ST[k]):s(ST[k]);if(d[k]&&v&&v!==d[k])diff.push(`${l}: ${v} → ${d[k]}`);});
       [["Destination","dests"],["Shipment No","ships"]].forEach(([l,k])=>{if(d[k]&&s(ST[k][0])&&s(ST[k][0])!==d[k])diff.push(`${l}: ${s(ST[k][0])} → ${d[k]}`);});
+      d.more.forEach((m,i)=>[["Bill of Lading No","bills"],["Destination","dests"],["Shipment No","ships"]].forEach(([l,k])=>{const v=s(ST[k][i+1]);if(m[k]&&v&&v!==m[k])diff.push(`${l} ${i+2}: ${v} → ${m[k]}`);}));
       for(const b in d.ev){const o=old(+b),x=d.ev[b];if(o[1]&&(o[1]!==x[1]||(o[0]&&o[0]!==x[0])))diff.push(`${evNameUI(ST.events.find(e=>e.base===+b))}: ${o[1]} ${o[0]} → ${x[1]} ${x[0]}`);}
       if(d.dl.length&&hasDl(ST.delays)&&dlKey(ST.delays)!==dlKey(d.dl))diff.push("Delays");
       if(diff.length)keep=!confirm(`These values differ from the BGC files:\n\n${diff.slice(0,12).join("\n")}${diff.length>12?"\n…":""}\n\nOK = use the BGC values\nCancel = keep mine, fill only the empty fields`);
     }
     const put=(o,k,v)=>{if(v&&!(keep&&s(o[k])))o[k]=v;};
-    put(n,"vessel",d.vessel);put(n,"product",d.product);put(n.bills,0,d.bills);put(n.dests,0,d.dests);put(n.ships,0,d.ships);
+    put(n,"vessel",d.vessel);put(n,"product",d.product);put(n.bills,0,d.bills);put(n.dests,0,d.dests);put(n.ships,0,d.ships);put(n,"sdate",d.sdate);
+    if(d.parcels&&!(keep&&s(n.parcels))){n.parcels=d.parcels;n.man.parcels=!LISTS.parcels.includes(d.parcels);}
+    d.more.slice(0,Math.max(0,(+n.parcels||1)-1)).forEach((m,i)=>["bills","dests","ships"].forEach(k=>{while(n[k].length<i+2)n[k].push("");put(n[k],i+1,m[k]);}));
     ["jetty","insp","agent"].forEach(k=>{if(d[k]&&!(keep&&s(n[k]))){n[k]=d[k];n.man[k]=!LISTS[k].includes(d[k]);}});
     /* full date of every event first, then written the way the form works: Auto while it equals the date source */
     const want=n.events.map(e=>{const x=e.base===null?null:d.ev[e.base],o=e.base===null?null:old(e.base);
