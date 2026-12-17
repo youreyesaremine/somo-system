@@ -1121,7 +1121,7 @@ const SYNC=(()=>{
     lastSnap=syncPart(ST);Store.set("st",ST);
     openMenu=null;renaming=null;init();
   }
-  async function run(){
+  async function run(force){
     if(!web||!cfg.code)return;if(busy){again=true;return;}busy=true;
     if(!navigator.onLine){set("wait","Offline – will sync when online");busy=false;return;}
     set("wait","Syncing…");
@@ -1131,6 +1131,8 @@ const SYNC=(()=>{
       if(!r.ok)throw new Error(r.status===500?"Cloud storage is not set up yet":"Server error "+r.status);
       const rem=await r.json(),lt=ST._mt||0;
       if(rem&&rem.t>lt){apply(await open(rem.c),rem.t);toast("Updated from the cloud");}
+      else if(!rem&&force!==true&&(!lt||Date.now()-lt>7*864e5)){   /* deleted after 7 days: sent again only after a change or with Sync now */
+        set("ok","Nothing in the cloud. Sync now sends this shipment");busy=false;return;}
       else if(!rem||rem.t<lt){
         const body=JSON.stringify({t:lt||Date.now(),c:await seal(payload())});
         const w=await fetch("api/sync?id="+K.id,{method:"PUT",headers:{"content-type":"application/json"},body,redirect:"manual",credentials:"same-origin"});
@@ -1156,7 +1158,7 @@ const SYNC=(()=>{
             if(r.ok){const v=await r.json();if(!v)code=c;}else if(r.status!==0&&r.type!=="opaqueredirect")code=c;else break;}
           catch(e){code=c;}}
         if(!code){cfg.code="";keys=null;btn.disabled=false;toast("No connection – try again online",3000);return;}
-        cfg.code=code;keys=null;saveCfg();ST._mt=ST._mt||Date.now();run();showCode=true;render();};
+        cfg.code=code;keys=null;saveCfg();ST._mt=Date.now();Store.set("st",ST);run();showCode=true;render();};
       $("sJoin").onclick=()=>{const v=prompt("Enter the sync code from your other device:");const c=norm(v);
         if(!c)return;if(!/^\d{4}$/.test(c)&&c.length!==24){toast("Enter the 4-digit sync code",3000);return;}
         cfg.code=c;keys=null;saveCfg();ST._mt=0;buzz();run();render();};
@@ -1166,8 +1168,8 @@ const SYNC=(()=>{
       ${showCode?`<div class="code">${fmt(cfg.code)}</div>`:""}
       <div class="sbtns"><button class="pri" id="sNow">Sync now</button><button id="sShow">${showCode?"Hide code":"Show code"}</button>
       ${showCode?`<button id="sCopy">Copy code</button>`:""}<button class="dng" id="sOff">Disconnect</button></div>
-      <div class="snote">Saves automatically a few seconds after each change. Keep the code private – anyone with it can open this shipment.</div>`;
-    $("sNow").onclick=()=>{buzz();run();};
+      <div class="snote">Saves automatically a few seconds after each change. The cloud copy is deleted 7 days after the last change; this device keeps its own. Keep the code private – anyone with it can open this shipment.</div>`;
+    $("sNow").onclick=()=>{buzz();run(true);};
     $("sShow").onclick=()=>{showCode=!showCode;render();};
     if($("sCopy"))$("sCopy").onclick=()=>{const t=fmt(cfg.code);
       (window.isSecureContext&&navigator.clipboard?navigator.clipboard.writeText(t):Promise.reject()).catch(()=>{const ta=document.createElement("textarea");ta.value=t;document.body.appendChild(ta);ta.select();document.execCommand("copy");ta.remove();}).finally(()=>toast("Code copied"));};
