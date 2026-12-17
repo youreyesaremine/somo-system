@@ -1408,39 +1408,26 @@ const BGC=(()=>{
       return d.vessel||d.bills?d:null;
     }catch(e){return null;}
   }
-  const hasDl=l=>(l||[]).some(x=>s(x.fd)||s(x.ft)||s(x.td)||s(x.tt)||s(x.r));
-  const dlKey=l=>JSON.stringify((l||[]).map(x=>[D(x.fd),T(x.ft),D(x.td),T(x.tt),u(x.r)]).filter(x=>x.some(Boolean)));
   function fill(){
     const d=read();if(!d)return false;
-    const same=u(ST.vessel)===u(d.vessel)&&u(ST.bills[0])===u(d.bills);
-    if(hasData()&&!same&&!confirm(`Open shipment: ${s(ST.vessel)||"(no name)"} ${s(ST.bills[0])}\n\nReplace it with ${d.vessel} ${d.bills}?\n(Undo brings it back)`)){toast("Nothing changed");return true;}
-    histCommit();
-    const n=same?JSON.parse(JSON.stringify(ST)):blankState(),old=b=>{const e=ST.events.find(x=>x.base===b);return e?[fmtNum(evDate(e),NF_DATE)||s(e.d),T(e.t)]:["",""];};
-    /* same shipment sent again: empty fields are filled; a value typed here is replaced only after asking */
-    let keep=false;
-    if(same){const diff=[];
-      [["Product","product"],["Jetty","jetty"],["Inspector","insp"],["Agent","agent"],["Date","sdate"],["Parcels","parcels"]].forEach(([l,k])=>{const v=k==="sdate"?D(ST[k]):s(ST[k]);if(d[k]&&v&&v!==d[k])diff.push(`${l}: ${v} → ${d[k]}`);});
-      [["Destination","dests"],["Shipment No","ships"]].forEach(([l,k])=>{if(d[k]&&s(ST[k][0])&&s(ST[k][0])!==d[k])diff.push(`${l}: ${s(ST[k][0])} → ${d[k]}`);});
-      d.more.forEach((m,i)=>[["Bill of Lading No","bills"],["Destination","dests"],["Shipment No","ships"]].forEach(([l,k])=>{const v=s(ST[k][i+1]);if(m[k]&&v&&v!==m[k])diff.push(`${l} ${i+2}: ${v} → ${m[k]}`);}));
-      for(const b in d.ev){const o=old(+b),x=d.ev[b];if(o[1]&&(o[1]!==x[1]||(o[0]&&o[0]!==x[0])))diff.push(`${evNameUI(ST.events.find(e=>e.base===+b))}: ${o[1]} ${o[0]} → ${x[1]} ${x[0]}`);}
-      if(d.dl.length&&hasDl(ST.delays)&&dlKey(ST.delays)!==dlKey(d.dl))diff.push("Delays");
-      if(diff.length)keep=!confirm(`These values differ from the BGC files:\n\n${diff.slice(0,12).join("\n")}${diff.length>12?"\n…":""}\n\nOK = use the BGC values\nCancel = keep mine, fill only the empty fields`);
-    }
-    const put=(o,k,v)=>{if(v&&!(keep&&s(o[k])))o[k]=v;};
+    /* the form is cleared first, like Clear All Data, so nothing of an older shipment stays; Undo brings it back */
+    const had=hasData(),prev=JSON.stringify(ST);histCommit();const n=blankState();
+    const put=(o,k,v)=>{if(v)o[k]=v;};
     put(n,"vessel",d.vessel);put(n,"product",d.product);put(n.bills,0,d.bills);put(n.dests,0,d.dests);put(n.ships,0,d.ships);put(n,"sdate",d.sdate);
-    if(d.parcels&&!(keep&&s(n.parcels))){n.parcels=d.parcels;n.man.parcels=!LISTS.parcels.includes(d.parcels);}
+    if(d.parcels){n.parcels=d.parcels;n.man.parcels=!LISTS.parcels.includes(d.parcels);}
     d.more.slice(0,Math.max(0,(+n.parcels||1)-1)).forEach((m,i)=>["bills","dests","ships"].forEach(k=>{while(n[k].length<i+2)n[k].push("");put(n[k],i+1,m[k]);}));
-    ["jetty","insp","agent"].forEach(k=>{if(d[k]&&!(keep&&s(n[k]))){n[k]=d[k];n.man[k]=!LISTS[k].includes(d[k]);}});
+    ["jetty","insp","agent"].forEach(k=>{if(d[k]){n[k]=d[k];n.man[k]=!LISTS[k].includes(d[k]);}});
     /* full date of every event first, then written the way the form works: Auto while it equals the date source */
-    const want=n.events.map(e=>{const x=e.base===null?null:d.ev[e.base],o=e.base===null?null:old(e.base);
-      if(x&&!(keep&&s(e.t)))return x;return same&&o&&(s(e.t)||s(e.d))?[o[0],s(e.t)]:null;});
+    const want=n.events.map(e=>e.base===null?null:d.ev[e.base]||null);
     n.events.forEach((e,i)=>{if(e.base===null||!want[i])return;e.t=want[i][1];if(!e.g||isAnchor(e))e.d=want[i][0];});
     ["A","B"].forEach(g=>{const a=n.events.find(e=>e.base===ANCHOR[g]);let typed=false;
       n.events.forEach((e,i)=>{if(!a||e.g!==g||e===a)return;
         if(e.base===null||!want[i]){if(s(e.d))typed=true;return;}
         typed=typed||(!!want[i][0]&&want[i][0]!==D(a.d));e.d=typed?want[i][0]:"";});});
-    if(d.dl.length&&!(keep&&hasDl(n.delays))){n.delays=d.dl;while(n.delays.length<2)n.delays.push({fd:"",ft:"",td:"",tt:"",r:""});}
+    if(d.dl.length){n.delays=d.dl;while(n.delays.length<2)n.delays.push({fd:"",ft:"",td:"",tt:"",r:""});}
     histApply(JSON.stringify(n),"");histCommit();
+    if(had){const bar=$("undoBar");$("undoMsg").textContent="Old data cleared";bar.hidden=false;clearTimeout(undoT);undoT=setTimeout(()=>{bar.hidden=true;},10000);
+      $("undoBtn").onclick=()=>{clearTimeout(undoT);bar.hidden=true;histApply(prev,"");histCommit();toast("Data restored");};}
     toast(`${d.vessel} ${d.bills} filled from BGC – check before printing${d.skip.length?". Not copied: "+d.skip.join(", "):""}`,d.skip.length?9000:5000);
     return true;
   }
